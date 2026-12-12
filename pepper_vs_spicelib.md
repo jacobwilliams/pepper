@@ -380,16 +380,16 @@ With the binary kernels in memory:
 
 | Operation | Epochs | SPICELIB routine (µs) | Prepared query (µs) | Batch (µs) | Speedup (query) | Speedup (batch) |
 |---|---|--:|--:|--:|--:|--:|
-| SPKEZR Moon from Earth, J2000, NONE | random | 0.268 | 0.121 | 0.120 | 2.2× | 2.2× |
-| SPKEZR Moon from Earth, J2000, NONE | sequential | 0.250 | 0.098 | 0.093 | 2.5× | 2.7× |
-| SPKEZR Mars barycenter from Earth, ECLIPJ2000, LT+S | random | 0.858 | 0.535 | 0.550 | 1.6× | 1.6× |
-| SPKEZR Mars barycenter from Earth, ECLIPJ2000, LT+S | sequential | 0.851 | 0.502 | 0.522 | 1.7× | 1.6× |
-| SPKEZR Mars barycenter from Earth, J2000, LT | random | 0.428 | 0.238 | 0.232 | 1.8× | 1.8× |
-| SPKEZR Mars barycenter from Earth, J2000, LT | sequential | 0.421 | 0.204 | 0.201 | 2.1× | 2.1× |
-| SPKEZR Sun from Earth, J2000, CN+S | random | 0.924 | 0.525 | 0.530 | 1.8× | 1.7× |
-| SPKEZR Sun from Earth, J2000, CN+S | sequential | 0.914 | 0.489 | 0.493 | 1.9× | 1.9× |
-| SPKEZR Moon from Earth, ITRF93, LT+S | random | 1.286 | 0.869 | 0.869 | 1.5× | 1.5× |
-| SPKEZR Moon from Earth, ITRF93, LT+S | sequential | 1.211 | 0.777 | 0.774 | 1.6× | 1.6× |
+| SPKEZR Moon from Earth, J2000, NONE | random | 0.262 | 0.095 | 0.091 | 2.7× | 2.9× |
+| SPKEZR Moon from Earth, J2000, NONE | sequential | 0.261 | 0.061 | 0.060 | 4.3× | 4.4× |
+| SPKEZR Mars barycenter from Earth, ECLIPJ2000, LT+S | random | 0.846 | 0.444 | 0.440 | 1.9× | 1.9× |
+| SPKEZR Mars barycenter from Earth, ECLIPJ2000, LT+S | sequential | 0.834 | 0.387 | 0.379 | 2.2× | 2.2× |
+| SPKEZR Mars barycenter from Earth, J2000, LT | random | 0.426 | 0.217 | 0.212 | 2.0× | 2.0× |
+| SPKEZR Mars barycenter from Earth, J2000, LT | sequential | 0.422 | 0.158 | 0.156 | 2.7× | 2.7× |
+| SPKEZR Sun from Earth, J2000, CN+S | random | 0.917 | 0.436 | 0.431 | 2.1× | 2.1× |
+| SPKEZR Sun from Earth, J2000, CN+S | sequential | 0.914 | 0.390 | 0.381 | 2.3× | 2.4× |
+| SPKEZR Moon from Earth, ITRF93, LT+S | random | 1.288 | 0.793 | 0.799 | 1.6× | 1.6× |
+| SPKEZR Moon from Earth, ITRF93, LT+S | sequential | 1.216 | 0.702 | 0.709 | 1.7× | 1.7× |
 | PXFORM J2000 to ITRF93 | random | 0.274 | 0.255 | 0.256 | 1.1× | 1.1× |
 | PXFORM J2000 to ITRF93 | sequential | 0.232 | 0.215 | 0.214 | 1.1× | 1.1× |
 | PXFORM J2000 to IAU_MARS | random | 0.585 | 0.562 | 0.569 | 1.0× | 1.0× |

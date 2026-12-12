@@ -1,9 +1,11 @@
 """Compare PEPPER's speed with SPICELIB N0067's.
 
-    pixi run compare-spicelib --kernels DIR [--runs 3]
+    pixi run get-kernels                    # once: the real kernels, from NAIF
+    pixi run compare-spicelib [--kernels DIR] [--runs 3]
     pixi run compare-spicelib --report      # the table again, from the last run
 
-DIR holds the real kernels: naif0012.tls, pck00011.tpc, de421.bsp,
+DIR (default build/compare/kernels, where pixi run get-kernels puts them)
+holds the real kernels: naif0012.tls, pck00011.tpc, de421.bsp,
 earth_latest_high_prec.bpc, moon_pa_de440_200625.bpc, moon_de440_250416.tf.
 
 SPICELIB is compiled from NAIF's N0067 sources (the toolkit archive in
@@ -171,7 +173,8 @@ def report(res):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kernels", help="directory of the real kernels")
+    ap.add_argument("--kernels", default=os.path.join(ROOT, "build", "compare", "kernels"),
+                    help="directory of the real kernels (default: %(default)s, from pixi run get-kernels)")
     ap.add_argument("--runs", type=int, default=3, help="runs of each program (the fastest time counts)")
     ap.add_argument("--report", action="store_true",
                     help="only write the table again from build/compare/results.json")
@@ -180,9 +183,9 @@ def main():
         with open(os.path.join(OUT, "results.json")) as f:
             report({k: {op: tuple(v) for op, v in r.items()} for k, r in json.load(f).items()})
         return
-    if not args.kernels:
-        ap.error("--kernels is required")
     kernels = os.path.abspath(args.kernels)
+    if not os.path.exists(os.path.join(kernels, "de421.bsp")):
+        ap.error(f"no kernels in {kernels}: run pixi run get-kernels (or pass --kernels DIR)")
     work = os.path.join(OUT, "work")
     os.makedirs(work, exist_ok=True)
 
