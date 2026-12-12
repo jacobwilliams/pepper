@@ -361,7 +361,16 @@ less work per epoch:
   segment, whose state it does not use);
 - for SPK types 2 and 3 (the planetary ephemerides) the query keeps each
   segment's current Chebyshev record and reads a record only when the epoch
-  moves to another.
+  moves to another; for types 9 and 13 (spacecraft ephemerides) it keeps
+  the current window of states and the segment's epochs, so a new window
+  needs no directory search;
+- each body's segment is kept with SPKSFS's re-use interval, and the search
+  is skipped while the epoch stays inside it.
+
+SPKE09 and SPKE13 themselves (so SPKEZR too) interpolate all the components
+at once: LGRINT's and HRMINT's arithmetic, component for component (the
+same results to the last bit), without their repeated interval arithmetic
+and copies.
 
 `pixi run bench-queries` (`test/core/bench_queries.f90`, release build, the
 same machine and kernels as the ANISE comparison; 200,000 epochs per

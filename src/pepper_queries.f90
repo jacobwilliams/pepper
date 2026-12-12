@@ -12,7 +12,12 @@
 !>   to the solar system barycenter);
 !> - for SPK types 2 and 3 (Chebyshev polynomials: the planetary
 !>   ephemerides) the query keeps each segment's current record, and reads
-!>   a record only when the epoch moves to another;
+!>   a record only when the epoch moves to another; for types 9 and 13
+!>   (Lagrange and Hermite: spacecraft) its current window of states, and
+!>   the segment's epochs, so a new window needs no directory search;
+!> - each body's segment is kept with SPKSFS's re-use interval: while the
+!>   epoch stays inside it, and no kernel is loaded or unloaded, the
+!>   segment search is skipped;
 !> - the light time and stellar aberration corrections are SPKLTC, SPKAPS,
 !>   SPKACS and SPKEZ, statement for statement, on these states.
 !>
@@ -173,7 +178,7 @@ contains
             call ctx%sigerr ( 'SPICE(NOACCELERATION)' )
             return
          end if
-         if ( q%nsegs > max_cached_segments ) q%nsegs = 0
+         if ( q%nsegs > max_cached_segments ) call forget_segments ( q )
          if ( q%geometric ) then
             call fast_geo ( ctx, q, q%target, et, q%frame, q%frame_name, q%observer, state, lt, acc )
          else if ( q%inertial ) then
@@ -185,7 +190,7 @@ contains
          end if
          return
       end if
-      if ( q%nsegs > max_cached_segments ) q%nsegs = 0
+      if ( q%nsegs > max_cached_segments ) call forget_segments ( q )
       if ( q%fallback ) then
          call spkez ( ctx, q%target, et, q%frame_name, q%abcorr, q%observer, state, lt )
       else if ( q%geometric ) then
@@ -331,7 +336,7 @@ contains
          call ctx%sigerr ( 'SPICE(NOTINITIALIZED)' )
          return
       end if
-      if ( q%s%nsegs > max_cached_segments ) q%s%nsegs = 0
+      if ( q%s%nsegs > max_cached_segments ) call forget_segments ( q%s )
       if ( q%s%geometric ) then
          call fast_gps ( ctx, q%s, q%s%target, et, q%s%frame, q%s%frame_name, q%s%observer, pos, lt )
       else if ( q%s%inertial ) then
@@ -573,7 +578,9 @@ contains
    end function frame_is_constant
 
    !> The index in Q%SEGS of a segment (added if new): its center, frame
-   !> and type, and for types 2 and 3 the record directory (SPKR02, SPKR03).
+   !> and type, and for types 2 and 3 the record directory (SPKR02, SPKR03);
+   !> for types 9 and 13 SPKR09's control words and (up to 200000 states)
+   !> the segment's epochs.
    !>
    !> A segment is identified by its file and its addresses in the file,
    !> from the unpacked descriptor. (The packed descriptor's integer
@@ -625,9 +632,91 @@ contains
          q%segs(k)%nrec   = int ( trailer(4) )
          if ( allocated ( q%segs(k)%record ) ) deallocate ( q%segs(k)%record )
          allocate ( q%segs(k)%record(q%segs(k)%recsiz + 1) )
+      else if ( ic(4) == 9 .or. ic(4) == 13 ) then
+!
+!        SPKR09's control words, read once.
+!
+         call dafgda ( ctx, handle, ic(6)-1, ic(6), trailer(1:2) )
+         if ( ctx%failed() ) return
+         q%segs(k)%degree  = nint ( trailer(1) )
+         q%segs(k)%nstates = nint ( trailer(2) )
+         q%segs(k)%ndir    = ( q%segs(k)%nstates - 1 ) / 100
+         q%segs(k)%dirbas  = ic(6) - q%segs(k)%ndir - 2
+         q%segs(k)%first   = 0
+         if ( allocated ( q%segs(k)%record ) ) deallocate ( q%segs(k)%record )
+         allocate ( q%segs(k)%record(1 + 7*(q%segs(k)%degree + 1)) )
+         if ( allocated ( q%segs(k)%epochs ) ) deallocate ( q%segs(k)%epochs )
+         if ( q%segs(k)%nstates <= 200000 ) then
+            allocate ( q%segs(k)%epochs(q%segs(k)%nstates) )
+            call dafgda ( ctx, handle, q%segs(k)%dirbas - q%segs(k)%nstates + 1, q%segs(k)%dirbas, &
+                          q%segs(k)%epochs )
+            if ( ctx%failed() ) return
+         end if
       end if
       q%nsegs = k
    end function segment_slot
+
+   !> The segment of BODY at ET (SPKSFS's) as its index K in Q%SEGS. A body
+   !> found before is answered without a search while ET stays strictly
+   !> inside its segment's re-use interval ([[spksfs_interval]]: SPKSFS
+   !> returns the same segment there) and the instance's segments have not
+   !> changed.
+   recursive subroutine find_link ( ctx, q, body, et, k, found )
+      class(pepper_context), intent(inout) :: ctx  !! the context
+      type(state_query), intent(inout) :: q  !! the query
+      integer(ip), intent(in) :: body  !! the body
+      real(wp), intent(in) :: et  !! the epoch
+      integer(ip), intent(out) :: k  !! the segment's index in Q%SEGS
+      logical, intent(out) :: found  !! a segment covers ET
+      real(wp) :: descr(5)
+      real(wp) :: lb
+      real(wp) :: ub
+      integer(ip) :: handle
+      integer(ip) :: j
+      integer(ip) :: slot
+      k = 0
+      found = .false.
+      if ( q%link_epoch /= ctx%spice%segment_epoch ) then
+         q%nlinks = 0
+         q%link_epoch = ctx%spice%segment_epoch
+      end if
+      slot = 0
+      do j = 1, q%nlinks
+         if ( q%link_body(j) == body ) then
+            if ( et > q%link_lb(j) .and. et < q%link_ub(j) ) then
+               k = q%link_slot(j)
+               found = .true.
+               return
+            end if
+            slot = j
+            exit
+         end if
+      end do
+      call spksfs_interval ( ctx, body, et, handle, descr, found, lb, ub )
+      if ( ctx%failed() .or. .not. found ) return
+      k = segment_slot ( ctx, q, handle, descr )
+      if ( ctx%failed() ) return
+      if ( slot == 0 ) then
+         if ( q%nlinks < size(q%link_body) ) then
+            q%nlinks = q%nlinks + 1
+            slot = q%nlinks
+         else
+            slot = 1 + mod ( body, size(q%link_body, kind=ip) )
+            if ( slot < 1 ) slot = slot + size(q%link_body)
+         end if
+      end if
+      q%link_body(slot) = body
+      q%link_slot(slot) = k
+      q%link_lb(slot)   = lb
+      q%link_ub(slot)   = ub
+   end subroutine find_link
+
+   !> Forget a query's segments, and the links to them.
+   pure subroutine forget_segments ( q )
+      type(state_query), intent(inout) :: q  !! the query
+      q%nsegs  = 0
+      q%nlinks = 0
+   end subroutine forget_segments
 
    !> Make the record for ET a type 2 or 3 segment's current record (in
    !> S%RECORD), chosen as SPKR02 and SPKR03 choose it, read only if it is
@@ -652,10 +741,162 @@ contains
       end if
    end subroutine fetch_record
 
+   !> Make the window of states for ET a type 9 or 13 segment's current
+   !> record (in S%RECORD), chosen as SPKR09 chooses it, read only if it is
+   !> another.
+   !>
+   !> SPKR09 finds LOW, the last epoch before ET (1 for an epoch at or before
+   !> the first), and from it (and, for an odd window size, whichever of
+   !> epochs LOW and LOW + 1 is nearer) the window's first state. LOW is the
+   !> same for every ET in (epoch LOW, epoch LOW + 1]: there the choice is
+   !> repeated with the two epochs kept from the last search, so the window
+   !> is SPKR09's without its directory search and reads. Elsewhere SPKR09's
+   !> search runs (its control words read once, by [[segment_slot]]).
+   recursive subroutine fetch_window ( ctx, s, et )
+      use pepper_arrays, only: lstltd
+      class(pepper_context), intent(inout) :: ctx  !! the context
+      type(spk_segment_cache), intent(inout) :: s  !! the segment
+      real(wp), intent(in) :: et  !! the epoch
+      integer(ip), parameter :: dirsiz = 100
+      integer(ip), parameter :: bufsiz = dirsiz + 1
+      integer(ip), parameter :: statsz = 6
+      real(wp) :: buffer(bufsiz)
+      integer(ip) :: wndsiz, i, low, near, first, group, begidx, endidx, bufbas, nread, remain, timbas
+      wndsiz = s%degree + 1
+      if ( s%first > 0 ) then
+         if ( s%lowedge ) then
+            if ( et <= s%elo ) return
+         else if ( et > s%elo .and. et <= s%ehi ) then
+            low = s%low
+            if ( mod ( wndsiz, 2_ip ) == 1 ) then
+               if ( dabs( et - s%elo ) < dabs( et - s%ehi ) ) then
+                  near = low
+               else
+                  near = low + 1
+               end if
+               first = min ( max ( near - s%degree/2, 1_ip ), s%nstates - s%degree )
+            else
+               first = min ( max ( low - s%degree/2, 1_ip ), s%nstates - s%degree )
+            end if
+            if ( first /= s%first ) call read_window ( first )
+            return
+         end if
+      end if
+!
+!     With the segment's epochs in memory: LOW is the number of epochs
+!     before ET (SPKR09's, whose directory only narrows the search), or 1.
+!
+      if ( allocated ( s%epochs ) ) then
+         i = lstltd ( et, s%nstates, s%epochs )
+         if ( i == 0 ) then
+            low = 1
+            s%lowedge = .true.
+            s%elo = s%epochs(1)
+         else
+            low = i
+            s%lowedge = .false.
+            s%elo = s%epochs(i)
+            s%ehi = s%epochs(i+1)
+         end if
+         s%low = low
+         if ( mod ( wndsiz, 2_ip ) == 1 ) then
+            if ( i == 0 ) then
+               near = low
+            else if ( dabs( et - s%elo ) < dabs( et - s%ehi ) ) then
+               near = low
+            else
+               near = low + 1
+            end if
+            first = min ( max ( near - s%degree/2, 1_ip ), s%nstates - s%degree )
+         else
+            first = min ( max ( low - s%degree/2, 1_ip ), s%nstates - s%degree )
+         end if
+         if ( first /= s%first ) call read_window ( first )
+         return
+      end if
+!
+!     SPKR09's search.
+!
+      if ( s%ndir == 0 ) then
+         group = 1
+      else
+         bufbas = s%dirbas
+         nread  = min ( s%ndir, bufsiz )
+         remain = s%ndir - nread
+         call dafgda ( ctx, s%handle, bufbas+1, bufbas+nread, buffer )
+         do while ( ( buffer(nread) < et ) .and. ( remain > 0 ) )
+            bufbas = bufbas + nread
+            nread  = min ( remain, bufsiz )
+            remain = remain - nread
+            call dafgda ( ctx, s%handle, bufbas+1, bufbas+nread, buffer )
+         end do
+         group = ( bufbas - s%dirbas ) + lstltd ( et, nread, buffer ) + 1
+      end if
+      if ( group == 1 ) then
+         begidx = 1
+         endidx = min ( s%nstates, dirsiz )
+      else
+         begidx = ( group - 1 ) * dirsiz
+         endidx = min ( begidx + dirsiz, s%nstates )
+      end if
+      timbas = s%dirbas - s%nstates
+      call dafgda ( ctx, s%handle, timbas+begidx, timbas+endidx, buffer )
+      if ( ctx%failed() ) then
+         s%first = 0
+         return
+      end if
+      i = lstltd ( et, endidx-begidx+1, buffer )
+      if ( i == 0 ) then
+         low = 1
+         s%lowedge = .true.
+         s%elo = buffer(1)
+      else
+         low = begidx + i - 1
+         s%lowedge = .false.
+         s%elo = buffer(i)
+         s%ehi = buffer(i+1)
+      end if
+      s%low = low
+      if ( mod ( wndsiz, 2_ip ) == 1 ) then
+         if ( i == 0 ) then
+            near = low
+         else if ( dabs( et - buffer(i) ) < dabs( et - buffer(i+1) ) ) then
+            near = low
+         else
+            near = low + 1
+         end if
+         first = min ( max ( near - s%degree/2, 1_ip ), s%nstates - s%degree )
+      else
+         first = min ( max ( low - s%degree/2, 1_ip ), s%nstates - s%degree )
+      end if
+      if ( first /= s%first ) call read_window ( first )
+   contains
+      !> Read the window starting at state FIRST: SPKR09's record.
+      recursive subroutine read_window ( first )
+         integer(ip), intent(in) :: first  !! the window's first state
+         integer(ip) :: last, start
+         last = first + s%degree
+         s%record(1) = wndsiz
+         call dafgda ( ctx, s%handle, s%begin + (first-1)*statsz, s%begin + last*statsz - 1, s%record(2) )
+         if ( allocated ( s%epochs ) ) then
+            s%record(2 + wndsiz*statsz : 1 + wndsiz*(statsz + 1)) = s%epochs(first:last)
+         else
+            start = s%begin + s%nstates*statsz + first - 2
+            call dafgda ( ctx, s%handle, start + 1, start + wndsiz, s%record(2 + wndsiz*statsz) )
+         end if
+         if ( ctx%failed() ) then
+            s%first = 0
+         else
+            s%first = first
+         end if
+      end subroutine read_window
+   end subroutine fetch_window
+
    !> The state of a segment's body relative to its center at ET, in the
    !> segment's frame: SPKPVN, with the current record kept for types 2
-   !> and 3 (whose record is chosen as SPKR02 and SPKR03 choose it). With
-   !> ACC, also the acceleration ([[spkpvn_acc]]'s).
+   !> and 3 (whose record is chosen as SPKR02 and SPKR03 choose it) and the
+   !> current window for types 9 and 13 ([[fetch_window]]). With ACC, also
+   !> the acceleration ([[spkpvn_acc]]'s).
    recursive subroutine evaluate_segment ( ctx, q, k, et, state, acc )
       class(pepper_context), intent(inout) :: ctx  !! the context
       type(state_query), intent(inout) :: q  !! the query
@@ -666,17 +907,26 @@ contains
       integer(ip) :: ref
       integer(ip) :: center
       associate ( s => q%segs(k) )
-      if ( s%type == 2 .or. s%type == 3 ) then
+      select case ( s%type )
+      case ( 2 )
          call fetch_record ( ctx, s, et )
          if ( ctx%failed() ) return
-         if ( s%type == 2 ) then
-            call spke02_acc ( ctx, et, s%record, state, acc )
-         else
-            call spke03_acc ( ctx, et, s%record, state, acc )
-         end if
-      else
+         call spke02_acc ( ctx, et, s%record, state, acc )
+      case ( 3 )
+         call fetch_record ( ctx, s, et )
+         if ( ctx%failed() ) return
+         call spke03_acc ( ctx, et, s%record, state, acc )
+      case ( 9 )
+         call fetch_window ( ctx, s, et )
+         if ( ctx%failed() ) return
+         call spke09_acc ( ctx, et, s%record, state, acc )
+      case ( 13 )
+         call fetch_window ( ctx, s, et )
+         if ( ctx%failed() ) return
+         call spke13_acc ( ctx, et, s%record, state, acc )
+      case default
          call spkpvn_acc ( ctx, s%handle, s%descr, et, ref, state, center, acc )
-      end if
+      end select
       end associate
    end subroutine evaluate_segment
 
@@ -751,11 +1001,9 @@ contains
                   .and.  ( i        < chlen ) &
                   .and.  ( ctarg(i) /= obs   ) &
                   .and.  ( ctarg(i) /= ssb   )  )
-         call spksfs ( ctx, ctarg(i), et, handle, descr, ident, found )
+         call find_link ( ctx, q, ctarg(i), et, k, found )
          if ( ctx%failed() ) return
          if ( found ) then
-            k = segment_slot ( ctx, q, handle, descr )
-            if ( ctx%failed() ) return
             tseg(i)   = k
             i         = i + 1
             ctarg(i)  = q%segs(k)%center
@@ -790,11 +1038,9 @@ contains
       do while (           found &
                   .and.  ( cobs  /= ssb ) &
                   .and.  ( ctpos == 0   )  )
-         call spksfs ( ctx, cobs, et, handle, descr, ident, found )
+         call find_link ( ctx, q, cobs, et, k, found )
          if ( ctx%failed() ) return
          if ( found ) then
-            k = segment_slot ( ctx, q, handle, descr )
-            if ( ctx%failed() ) return
             tmpfrm = q%segs(k)%frame
             if ( wantacc ) then
                if ( legs == 0 ) then
@@ -1274,7 +1520,8 @@ contains
       integer(ip) :: ref
       integer(ip) :: center
       associate ( s => q%segs(k) )
-      if ( s%type == 2 .or. s%type == 3 ) then
+      select case ( s%type )
+      case ( 2, 3 )
          call fetch_record ( ctx, s, et )
          if ( ctx%failed() ) return
          if ( s%type == 2 ) then
@@ -1297,10 +1544,20 @@ contains
          do i = 1, 3
             call chbval ( s%record( ncof*(i-1) + 4 ), ncof - 1, s%record(2), et, pos(i) )
          end do
-      else
+      case ( 9 )
+         call fetch_window ( ctx, s, et )
+         if ( ctx%failed() ) return
+         call spke09 ( ctx, et, s%record, state )
+         pos = state(1:3)
+      case ( 13 )
+         call fetch_window ( ctx, s, et )
+         if ( ctx%failed() ) return
+         call spke13 ( ctx, et, s%record, state )
+         pos = state(1:3)
+      case default
          call spkpvn ( ctx, s%handle, s%descr, et, ref, state, center )
          pos = state(1:3)
-      end if
+      end select
       end associate
    end subroutine evaluate_position
 
@@ -1360,11 +1617,9 @@ contains
                   .and.  ( i        < chlen ) &
                   .and.  ( ctarg(i) /= obs   ) &
                   .and.  ( ctarg(i) /= ssb   )  )
-         call spksfs ( ctx, ctarg(i), et, handle, descr, ident, found )
+         call find_link ( ctx, q, ctarg(i), et, k, found )
          if ( ctx%failed() ) return
          if ( found ) then
-            k = segment_slot ( ctx, q, handle, descr )
-            if ( ctx%failed() ) return
             tseg(i)   = k
             i         = i + 1
             ctarg(i)  = q%segs(k)%center
@@ -1397,11 +1652,9 @@ contains
       do while (           found &
                   .and.  ( cobs  /= ssb ) &
                   .and.  ( ctpos == 0   )  )
-         call spksfs ( ctx, cobs, et, handle, descr, ident, found )
+         call find_link ( ctx, q, cobs, et, k, found )
          if ( ctx%failed() ) return
          if ( found ) then
-            k = segment_slot ( ctx, q, handle, descr )
-            if ( ctx%failed() ) return
             tmpfrm = q%segs(k)%frame
             if ( legs == 0 ) then
                call evaluate_position ( ctx, q, k, et, sobs )

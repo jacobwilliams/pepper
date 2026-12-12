@@ -6760,6 +6760,18 @@ module pepper_instance_module
          logical, intent(out) :: found  !! Indicates whether or not a segment was found.
       end subroutine spksfs
 
+      module subroutine spksfs_interval ( ctx, body, et, handle, descr, found, lb, ub )
+         implicit none
+         class(pepper_context), intent(inout) :: ctx  !! the context
+         integer(ip), intent(in) :: body  !! Body ID.
+         real(wp), intent(in) :: et  !! Ephemeris time.
+         integer(ip), intent(out) :: handle  !! Handle of file containing the applicable segment.
+         real(wp), intent(out) :: descr ( * )  !! Descriptor of the applicable segment.
+         logical, intent(out) :: found  !! Indicates whether or not a segment was found.
+         real(wp), intent(out) :: lb  !! the start of the segment's re-use interval (exclusive)
+         real(wp), intent(out) :: ub  !! its end (exclusive)
+      end subroutine spksfs_interval
+
       module subroutine pcklof ( ctx, fname, handle )
          implicit none
          class(pepper_context), intent(inout) :: ctx  !! the context

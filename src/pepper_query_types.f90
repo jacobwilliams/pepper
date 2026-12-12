@@ -48,7 +48,20 @@ module pepper_query_types
       integer(ip) :: recsiz = 0  !! record size (types 2 and 3)
       integer(ip) :: nrec = 0  !! number of records (types 2 and 3)
       integer(ip) :: recno = 0  !! the record in RECORD (0: none)
-      real(wp), allocatable :: record(:)  !! the record, as SPKR02/SPKR03 return it
+      real(wp), allocatable :: record(:)  !! the record, as SPKR02/SPKR03 (SPKR09/SPKR13) return it
+      integer(ip) :: degree = 0  !! types 9 and 13: the window size minus one (SPKR09's DEGREE)
+      integer(ip) :: nstates = 0  !! types 9 and 13: the number of states
+      integer(ip) :: ndir = 0  !! types 9 and 13: the number of directory epochs
+      integer(ip) :: dirbas = 0  !! types 9 and 13: the address before the directory
+      integer(ip) :: first = 0  !! types 9 and 13: the first state of the window in RECORD (0: none)
+      integer(ip) :: low = 0  !! types 9 and 13: SPKR09's LOW when the window was chosen
+      logical :: lowedge = .false.  !! types 9 and 13: LOW was 1 for an epoch at or before the first
+      real(wp) :: elo = 0.0_wp  !! types 9 and 13: the epoch LOW (with LOWEDGE: the first epoch)
+      real(wp) :: ehi = 0.0_wp  !! types 9 and 13: the epoch LOW + 1
+      !> types 9 and 13: the segment's epochs, read once (segments of at most
+      !> 200000 states; otherwise not allocated, and SPKR09's directory
+      !> search runs when the window changes)
+      real(wp), allocatable :: epochs(:)
    end type spk_segment_cache
 
    !> A prepared state query: the state of a target relative to an observer
@@ -71,6 +84,15 @@ module pepper_query_types
       logical :: fallback = .false.  !! evaluate with SPKEZ (corrections the fast path does not cover)
       type(spk_segment_cache), allocatable :: segs(:)  !! the segments used so far
       integer(ip) :: nsegs = 0  !! number of segments in SEGS
+      !> the bodies whose segment was found last (up to 8: the links of the
+      !> target's and the observer's chains), each with its index in SEGS and
+      !> SPKSFS's re-use interval (pepper_queries' FIND_LINK)
+      integer(ip) :: nlinks = 0
+      integer(ip) :: link_epoch = -1  !! the instance's SEGMENT_EPOCH when they were found
+      integer(ip) :: link_body(8) = 0  !! the bodies
+      integer(ip) :: link_slot(8) = 0  !! their segments' indices in SEGS
+      real(wp) :: link_lb(8) = 0.0_wp  !! the starts of the re-use intervals (exclusive)
+      real(wp) :: link_ub(8) = 0.0_wp  !! their ends (exclusive)
    end type state_query
 
    !> A prepared position query: the position of a target relative to an

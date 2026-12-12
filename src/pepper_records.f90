@@ -9981,6 +9981,7 @@ contains
       integer(ip) :: n
       integer(ip) :: xstart
       integer(ip) :: ystart
+      logical :: ok  !! (PEPPER) LAGRANGE_STATES evaluated the state
 
       if ( ctx%failed() ) return
 
@@ -9994,6 +9995,25 @@ contains
 !
       n   =  nint( record(sizidx) )
 
+      xstart   =   2   +  n * statsz
+!
+!     PEPPER: the six components' Lagrange polynomials at once
+!     ([[lagrange_states]]: LGRINT's arithmetic, to the last bit), on
+!     the record as it is (SPKE09 transposed RECORD, an input, in place).
+!     LGRINT below only for an error (equal abscissas) or a record too big.
+!
+      if ( n <= maxrec ) then
+         call lagrange_states ( n, record(xstart), record(staidx), et, state, ok )
+         if ( ok ) then
+            if ( present(acc) ) then
+               do i = 4, 6
+                  locrec(1:n) = record(staidx + i - 1 : staidx + statsz*n - 1 : statsz)
+                  call lgrind ( ctx, n, record(xstart), locrec, dwork, et, p, acc(i-3) )
+               end do
+            end if
+            return
+         end if
+      end if
       locrec(1:n*statsz) = reshape(transpose(reshape(record(staidx:staidx+statsz*n-1), [statsz, n])), [n*statsz])
       record(staidx:staidx+statsz*n-1) = locrec(1:statsz*n)
 
@@ -10027,6 +10047,107 @@ contains
 
       return
       end subroutine spke09_acc
+
+      !> (PEPPER) The state of a type 9 record: [[lgrint]] for the six
+      !> components at once, on STATES as the record holds them (state
+      !> after state). Each component's arithmetic is LGRINT's, statement
+      !> for statement (the same results, to the last bit); the abscissas'
+      !> differences are computed once for the six. OK is false for two
+      !> equal abscissas (the caller then signals LGRINT's error).
+      pure subroutine lagrange_states ( n, xvals, states, x, state, ok )
+      use pepper_kinds, only: ip, wp
+      use pepper_inc_spkrec, only: maxrec
+      implicit none
+      integer(ip), intent(in) :: n  !! number of states (at most MAXREC)
+      real(wp), intent(in) :: xvals ( n )  !! their epochs
+      real(wp), intent(in) :: states ( 6, n )  !! the states
+      real(wp), intent(in) :: x  !! the epoch of the state wanted
+      real(wp), intent(out) :: state ( 6 )  !! the state
+      logical, intent(out) :: ok  !! the state was evaluated
+      real(wp) :: work ( 6, maxrec )  !! (a fixed size: an automatic array would be allocated on the heap at each call)
+      real(wp) :: c1, c2, denom
+      integer(ip) :: i, j
+      ok = .false.
+      state = 0.0_wp
+      if ( n < 1 ) return
+      work(:,1:n) = states
+      do j = 1, n-1
+         do i = 1, n-j
+            denom = xvals(i) - xvals(i+j)
+            if ( denom == 0.0_wp ) return
+            c1 = x        - xvals(i+j)
+            c2 = xvals(i) - x
+            work(:,i) = (  c1 * work(:,i)  +  c2 * work(:,i+1)  ) / denom
+         end do
+      end do
+      state = work(:,1)
+      ok = .true.
+      end subroutine lagrange_states
+
+      !> (PEPPER) The state of a type 13 record: [[hrmint]] for the three
+      !> position components (with their velocities as the derivatives) at
+      !> once, on STATES as the record holds them (state after state). Each
+      !> component's arithmetic is HRMINT's, statement for statement (the
+      !> same results, to the last bit); the abscissas' differences and the
+      !> indices are computed once for the three. OK is false for two equal
+      !> abscissas (the caller then signals HRMINT's error).
+      pure subroutine hermite_states ( n, xvals, states, x, state, ok )
+      use pepper_kinds, only: ip, wp
+      use pepper_inc_spkrec, only: maxrec
+      implicit none
+      integer(ip), intent(in) :: n  !! number of states (2N at most MAXREC)
+      real(wp), intent(in) :: xvals ( n )  !! their epochs
+      real(wp), intent(in) :: states ( 6, n )  !! the states
+      real(wp), intent(in) :: x  !! the epoch of the state wanted
+      real(wp), intent(out) :: state ( 6 )  !! the state
+      logical, intent(out) :: ok  !! the state was evaluated
+      real(wp) :: w1 ( 3, maxrec )  !! HRMINT's WORK(:,1), for the three components (a fixed size: no heap allocation)
+      real(wp) :: w2 ( 3, maxrec )  !! HRMINT's WORK(:,2)
+      real(wp) :: temp ( 3 )
+      real(wp) :: c1, c2, denom
+      integer(ip) :: i, j, prev, this, next, xi, xij
+      ok = .false.
+      state = 0.0_wp
+      if ( n < 1 ) return
+      do j = 1, n
+         w1(:,2*j-1) = states(1:3,j)
+         w1(:,2*j  ) = states(4:6,j)
+      end do
+      do i = 1, n-1
+         c1    = xvals(i+1) - x
+         c2    = x          - xvals(i)
+         denom = xvals(i+1) - xvals(i)
+         if ( denom == 0.0_wp ) return
+         prev = 2*i  - 1
+         this = prev + 1
+         next = this + 1
+         w2(:,prev) = w1(:,this)
+         w2(:,this) = ( w1(:,next) - w1(:,prev) ) / denom
+         temp       = w1(:,this) * ( x - xvals(i) )  +  w1(:,prev)
+         w1(:,this) = (   c1 * w1(:,prev) &
+                        + c2 * w1(:,next)  )  /  denom
+         w1(:,prev) = temp
+      end do
+      w2(:,2*n-1) = w1(:,2*n)
+      w1(:,2*n-1) = w1(:,2*n) * ( x - xvals(n) ) + w1(:,2*n-1)
+      do j = 2, 2*n-1
+         do i = 1, 2*n-j
+            xi    = ( i     + 1 ) / 2
+            xij   = ( i + j + 1 ) / 2
+            c1    = xvals(xij) - x
+            c2    = x          - xvals(xi)
+            denom = xvals(xij) - xvals(xi)
+            if ( denom == 0.0_wp ) return
+            w2(:,i) = (              c1  * w2(:,i  ) &
+                        +            c2  * w2(:,i+1) &
+                        + ( w1(:,i+1) - w1(:,i  ) )  ) / denom
+            w1(:,i) = ( c1 * w1(:,i)  +  c2 * w1(:,i+1) ) / denom
+         end do
+      end do
+      state(1:3) = w1(:,1)
+      state(4:6) = w2(:,1)
+      ok = .true.
+      end subroutine hermite_states
 
       !> Evaluate a single data record from a type 12 SPK segment.
       !>
@@ -10401,6 +10522,7 @@ contains
       integer(ip) :: n
       integer(ip) :: to
       integer(ip) :: xstart
+      logical :: ok  !! (PEPPER) HERMITE_STATES evaluated the state
 
 !
 !     Standard SPICE error handling.
@@ -10413,6 +10535,15 @@ contains
 !     We interpolate each state component in turn.
 !
       xstart   =   2  +  6 * n
+!
+!     PEPPER: the state from the three components' Hermite polynomials
+!     at once ([[hermite_states]]: HRMINT's arithmetic, to the last bit);
+!     HRMINT below only for an error (equal abscissas) or a record too big.
+!
+      if ( .not. present(acc) .and. 2*n <= maxrec ) then
+         call hermite_states ( n, record(xstart), record(2), et, state, ok )
+         if ( ok ) return
+      end if
 
       do i = 1, 3
 

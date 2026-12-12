@@ -3121,6 +3121,38 @@ contains
       return
       end subroutine spksfs
 
+      !> [[spksfs]] with the segment's re-use interval (PEPPER): LB and UB,
+      !> exclusive, the part of the segment's coverage that no segment of
+      !> higher priority covers. For every time strictly inside it SPKSFS
+      !> returns the same segment, while the instance's segments do not
+      !> change (its SEGMENT_EPOCH). Prepared queries use it to skip the
+      !> search (pepper_queries).
+      module subroutine spksfs_interval ( ctx, body, et, handle, descr, found, lb, ub )
+      use pepper_kinds, only: ip, wp
+      implicit none
+      class(pepper_context), intent(inout) :: ctx  !! the context
+      integer(ip), intent(in) :: body  !! Body ID.
+      real(wp), intent(in) :: et  !! Ephemeris time.
+      integer(ip), intent(out) :: handle  !! Handle of file containing the applicable segment.
+      real(wp), intent(out) :: descr ( * )  !! Descriptor of the applicable segment.
+      logical, intent(out) :: found  !! Indicates whether or not a segment was found.
+      real(wp), intent(out) :: lb  !! the start of the segment's re-use interval (exclusive)
+      real(wp), intent(out) :: ub  !! its end (exclusive)
+      character(40) :: ident
+      found  = .false.
+      handle = 0
+      lb     = 0.0_wp
+      ub     = 0.0_wp
+      if ( ctx%failed() ) return
+      if ( ctx%spice%spkbsr%index%nfiles > 0 ) then
+         if ( .not. allocated ( ctx%spkbsr_cache ) ) allocate ( ctx%spkbsr_cache )
+         call find_segment ( ctx, ctx%spice%spkbsr%index, ctx%spkbsr_cache%reuse, &
+                             body, et, handle, descr, ident, found, lb, ub )
+      else
+         call spksfs ( ctx, body, et, handle, descr, ident, found )
+      end if
+      end subroutine spksfs_interval
+
       !> Load a binary PCK file for use by the readers. Return the
       !> handle of the loaded file which is used by other PCK routines to
       !> refer to the file.
@@ -5383,7 +5415,7 @@ contains
    !> the body is the answer while the time stays strictly inside its
    !> re-use interval: the part of its coverage that no segment of higher
    !> priority covers, as in SPICELIB.
-   subroutine find_segment ( ctx, ix, reuse, body, et, handle, descr, ident, found )
+   subroutine find_segment ( ctx, ix, reuse, body, et, handle, descr, ident, found, lbo, ubo )
       use pepper_constants, only: dpmax, dpmin
       class(pepper_context), intent(inout) :: ctx  !! the context
       type(segment_index), intent(in) :: ix  !! the index
@@ -5394,6 +5426,8 @@ contains
       real(wp), intent(out) :: descr ( * )  !! the segment's descriptor
       character(*), intent(out) :: ident  !! the segment's identifier
       logical, intent(out) :: found  !! a segment was found
+      real(wp), intent(out), optional :: lbo  !! the segment's re-use interval: its start (exclusive)
+      real(wp), intent(out), optional :: ubo  !! its end (exclusive)
       integer(ip) :: e, i, l, s
       real(wp) :: lb, ub
       found = .false.
@@ -5404,6 +5438,8 @@ contains
          if ( s > 0 ) then
             if ( et > reuse%lb(e) .and. et < reuse%ub(e) ) then
                call result ( s )
+               if ( present(lbo) ) lbo = reuse%lb(e)
+               if ( present(ubo) ) ubo = reuse%ub(e)
                return
             end if
             call reuse%forget ( e )
@@ -5421,6 +5457,8 @@ contains
          else
             call reuse%store ( body, s, max ( lb, ix%tbeg(s) ), min ( ub, ix%tend(s) ) )
             call result ( s )
+            if ( present(lbo) ) lbo = max ( lb, ix%tbeg(s) )
+            if ( present(ubo) ) ubo = min ( ub, ix%tend(s) )
             return
          end if
       end do
